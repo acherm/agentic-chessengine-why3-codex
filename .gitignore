@@ -1,0 +1,6 @@
+__pycache__/
+_build/
+src/uci_ocaml/engine_extracted.ml
+results/*.pgn
+results/*.json
+results/*.md

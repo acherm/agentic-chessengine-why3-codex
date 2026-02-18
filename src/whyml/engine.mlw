@@ -1,0 +1,371 @@
+module Engine
+
+  use int.Int
+  use int.ComputerDivision
+  use array.Array
+  use ref.Ref
+
+  type color = White | Black
+  type piece_kind = Pawn | Knight | Bishop | Rook | Queen | King
+  type cell = Empty | Occupied color piece_kind
+
+  type move = {
+    from_sq: int;
+    to_sq: int;
+    promo: int; (* 0 = none, 1 = queen *)
+  }
+
+  type position = {
+    board: array cell;
+    mutable turn: color;
+  }
+
+  type move_buffer = {
+    mutable count: int;
+    moves: array move;
+  }
+
+  let null_move : move = { from_sq = 0; to_sq = 0; promo = 0 }
+
+  let board_size : int = 64
+  let max_moves : int = 256
+  let inf : int = 100000000
+  let mate_score : int = 1000000
+
+  let other_color (c: color) : color =
+    match c with
+    | White -> Black
+    | Black -> White
+    end
+
+  let same_color (c1: color) (c2: color) : bool =
+    match c1, c2 with
+    | White, White -> true
+    | Black, Black -> true
+    | _, _ -> false
+    end
+
+  let abs_int (x: int) : int =
+    if x < 0 then -x else x
+
+  let in_bounds (sq: int) : bool =
+    0 <= sq && sq < board_size
+
+  let file_of (sq: int) : int = mod sq 8
+  let rank_of (sq: int) : int = div sq 8
+  let sq_of (file: int) (rank: int) : int = rank * 8 + file
+
+  let coord_ok (file: int) (rank: int) : bool =
+    0 <= file && file < 8 && 0 <= rank && rank < 8
+
+  let piece_value (k: piece_kind) : int =
+    match k with
+    | Pawn -> 100
+    | Knight -> 320
+    | Bishop -> 330
+    | Rook -> 500
+    | Queen -> 900
+    | King -> 0
+    end
+
+  let create_move_buffer () : move_buffer =
+    { count = 0; moves = make max_moves null_move }
+
+  let push_move (mb: move_buffer) (from_sq: int) (to_sq: int) (promo: int) : unit =
+    if mb.count < length mb.moves then
+      let i = mb.count in
+      mb.moves[i] <- { from_sq = from_sq; to_sq = to_sq; promo = promo };
+      mb.count <- i + 1
+    else ()
+
+  let is_enemy (p: position) (sq: int) (side: color) : bool =
+    match p.board[sq] with
+    | Empty -> false
+    | Occupied c _ -> not (same_color c side)
+    end
+
+  let is_empty (p: position) (sq: int) : bool =
+    match p.board[sq] with
+    | Empty -> true
+    | _ -> false
+    end
+
+  let try_add_move (p: position) (mb: move_buffer) (from_sq: int) (side: color)
+                   (file: int) (rank: int) (promo: int) : unit =
+    if coord_ok file rank then
+      let to_sq = sq_of file rank in
+      match p.board[to_sq] with
+      | Empty -> push_move mb from_sq to_sq promo
+      | Occupied c _ ->
+          if not (same_color c side) then push_move mb from_sq to_sq promo else ()
+      end
+    else ()
+
+  let add_slider_dir (p: position) (mb: move_buffer) (from_sq: int) (side: color)
+                     (df: int) (dr: int) : unit =
+    let f = ref (file_of from_sq + df) in
+    let r = ref (rank_of from_sq + dr) in
+    let stop = ref false in
+    while coord_ok !f !r && not !stop do
+      let to_sq = sq_of !f !r in
+      match p.board[to_sq] with
+      | Empty -> push_move mb from_sq to_sq 0
+      | Occupied c _ ->
+          if not (same_color c side) then push_move mb from_sq to_sq 0 else ();
+          stop := true
+      end;
+      f := !f + df;
+      r := !r + dr
+    done
+
+  let add_pawn_moves (p: position) (mb: move_buffer) (from_sq: int) (side: color) : unit =
+    let f = file_of from_sq in
+    let r = rank_of from_sq in
+    match side with
+    | White ->
+        let r1 = r + 1 in
+        if coord_ok f r1 then
+          let one = sq_of f r1 in
+          if is_empty p one then
+            let promo = if r1 = 7 then 1 else 0 in
+            push_move mb from_sq one promo
+          else ();
+        if r = 1 then
+          let r2 = r + 2 in
+          if coord_ok f r2 then
+            let one = sq_of f (r + 1) in
+            let two = sq_of f r2 in
+            if is_empty p one && is_empty p two then push_move mb from_sq two 0 else ()
+          else ()
+        else ();
+        let cap_r = r + 1 in
+        if coord_ok (f - 1) cap_r then
+          let to_sq = sq_of (f - 1) cap_r in
+          if is_enemy p to_sq side then
+            let promo = if cap_r = 7 then 1 else 0 in
+            push_move mb from_sq to_sq promo
+          else ()
+        else ();
+        if coord_ok (f + 1) cap_r then
+          let to_sq = sq_of (f + 1) cap_r in
+          if is_enemy p to_sq side then
+            let promo = if cap_r = 7 then 1 else 0 in
+            push_move mb from_sq to_sq promo
+          else ()
+        else ()
+    | Black ->
+        let r1 = r - 1 in
+        if coord_ok f r1 then
+          let one = sq_of f r1 in
+          if is_empty p one then
+            let promo = if r1 = 0 then 1 else 0 in
+            push_move mb from_sq one promo
+          else ();
+        if r = 6 then
+          let r2 = r - 2 in
+          if coord_ok f r2 then
+            let one = sq_of f (r - 1) in
+            let two = sq_of f r2 in
+            if is_empty p one && is_empty p two then push_move mb from_sq two 0 else ()
+          else ()
+        else ();
+        let cap_r = r - 1 in
+        if coord_ok (f - 1) cap_r then
+          let to_sq = sq_of (f - 1) cap_r in
+          if is_enemy p to_sq side then
+            let promo = if cap_r = 0 then 1 else 0 in
+            push_move mb from_sq to_sq promo
+          else ()
+        else ();
+        if coord_ok (f + 1) cap_r then
+          let to_sq = sq_of (f + 1) cap_r in
+          if is_enemy p to_sq side then
+            let promo = if cap_r = 0 then 1 else 0 in
+            push_move mb from_sq to_sq promo
+          else ()
+        else ()
+    end
+
+  let add_knight_moves (p: position) (mb: move_buffer) (from_sq: int) (side: color) : unit =
+    let f = file_of from_sq in
+    let r = rank_of from_sq in
+    try_add_move p mb from_sq side (f + 1) (r + 2) 0;
+    try_add_move p mb from_sq side (f + 2) (r + 1) 0;
+    try_add_move p mb from_sq side (f + 2) (r - 1) 0;
+    try_add_move p mb from_sq side (f + 1) (r - 2) 0;
+    try_add_move p mb from_sq side (f - 1) (r - 2) 0;
+    try_add_move p mb from_sq side (f - 2) (r - 1) 0;
+    try_add_move p mb from_sq side (f - 2) (r + 1) 0;
+    try_add_move p mb from_sq side (f - 1) (r + 2) 0
+
+  let add_king_moves (p: position) (mb: move_buffer) (from_sq: int) (side: color) : unit =
+    let f = file_of from_sq in
+    let r = rank_of from_sq in
+    try_add_move p mb from_sq side (f - 1) (r - 1) 0;
+    try_add_move p mb from_sq side f (r - 1) 0;
+    try_add_move p mb from_sq side (f + 1) (r - 1) 0;
+    try_add_move p mb from_sq side (f - 1) r 0;
+    try_add_move p mb from_sq side (f + 1) r 0;
+    try_add_move p mb from_sq side (f - 1) (r + 1) 0;
+    try_add_move p mb from_sq side f (r + 1) 0;
+    try_add_move p mb from_sq side (f + 1) (r + 1) 0
+
+  let add_bishop_moves (p: position) (mb: move_buffer) (from_sq: int) (side: color) : unit =
+    add_slider_dir p mb from_sq side 1 1;
+    add_slider_dir p mb from_sq side 1 (-1);
+    add_slider_dir p mb from_sq side (-1) 1;
+    add_slider_dir p mb from_sq side (-1) (-1)
+
+  let add_rook_moves (p: position) (mb: move_buffer) (from_sq: int) (side: color) : unit =
+    add_slider_dir p mb from_sq side 1 0;
+    add_slider_dir p mb from_sq side (-1) 0;
+    add_slider_dir p mb from_sq side 0 1;
+    add_slider_dir p mb from_sq side 0 (-1)
+
+  let add_queen_moves (p: position) (mb: move_buffer) (from_sq: int) (side: color) : unit =
+    add_bishop_moves p mb from_sq side;
+    add_rook_moves p mb from_sq side
+
+  let add_piece_moves (p: position) (mb: move_buffer)
+                      (from_sq: int) (side: color) (k: piece_kind) : unit =
+    match k with
+    | Pawn -> add_pawn_moves p mb from_sq side
+    | Knight -> add_knight_moves p mb from_sq side
+    | Bishop -> add_bishop_moves p mb from_sq side
+    | Rook -> add_rook_moves p mb from_sq side
+    | Queen -> add_queen_moves p mb from_sq side
+    | King -> add_king_moves p mb from_sq side
+    end
+
+  let generate_moves (p: position) : move_buffer =
+    let mb = create_move_buffer () in
+    for sq = 0 to 63 do
+      match p.board[sq] with
+      | Empty -> ()
+      | Occupied c k ->
+          if same_color c p.turn then add_piece_moves p mb sq c k else ()
+      end
+    done;
+    mb
+
+  let evaluate (p: position) : int =
+    let score = ref 0 in
+    for sq = 0 to 63 do
+      match p.board[sq] with
+      | Empty -> ()
+      | Occupied c k ->
+          let v = piece_value k in
+          if same_color c p.turn then score := !score + v else score := !score - v
+      end
+    done;
+    !score
+
+  let make_move (p: position) (m: move) : cell =
+    let captured = p.board[m.to_sq] in
+    let moved = p.board[m.from_sq] in
+    p.board[m.to_sq] <- moved;
+    p.board[m.from_sq] <- Empty;
+    if m.promo = 1 then
+      match p.board[m.to_sq] with
+      | Occupied c Pawn -> p.board[m.to_sq] <- Occupied c Queen
+      | _ -> ()
+      end
+    else ();
+    p.turn <- other_color p.turn;
+    captured
+
+  let unmake_move (p: position) (m: move) (captured: cell) : unit =
+    p.turn <- other_color p.turn;
+    let moved = p.board[m.to_sq] in
+    p.board[m.from_sq] <- moved;
+    p.board[m.to_sq] <- captured;
+    if m.promo = 1 then
+      match p.board[m.from_sq] with
+      | Occupied c Queen -> p.board[m.from_sq] <- Occupied c Pawn
+      | _ -> ()
+      end
+    else ()
+
+  let rec negamax (p: position) (depth: int) (alpha: int) (beta: int) : int
+    variant { if depth > 0 then depth else 0 }
+  =
+    if depth <= 0 then evaluate p
+    else
+      let mb = generate_moves p in
+      if mb.count = 0 then -mate_score + depth
+      else
+        let best = ref (-inf) in
+        let a = ref alpha in
+        let i = ref 0 in
+        let cutoff = ref false in
+        while !i < mb.count && not !cutoff do
+          let m = mb.moves[!i] in
+          let captured = make_move p m in
+          let score = - (negamax p (depth - 1) (-beta) (- !a)) in
+          unmake_move p m captured;
+          if score > !best then best := score else ();
+          if score > !a then a := score else ();
+          if !a >= beta then cutoff := true else ();
+          i := !i + 1
+        done;
+        !best
+
+  let choose_move (p: position) (depth: int) : move =
+    let mb = generate_moves p in
+    if mb.count = 0 then null_move
+    else
+      let best = ref mb.moves[0] in
+      let best_score = ref (-inf) in
+      for i = 0 to mb.count - 1 do
+        let m = mb.moves[i] in
+        let captured = make_move p m in
+        let score = - (negamax p (depth - 1) (-inf) inf) in
+        unmake_move p m captured;
+        if score > !best_score then
+          (
+            best_score := score;
+            best := m
+          )
+        else ()
+      done;
+      !best
+
+  let clear_board () : array cell =
+    make board_size Empty
+
+  let put (b: array cell) (file: int) (rank: int) (c: color) (k: piece_kind) : unit =
+    if coord_ok file rank then b[sq_of file rank] <- Occupied c k else ()
+
+  let start_position () : position =
+    let b = clear_board () in
+
+    put b 0 0 White Rook;
+    put b 1 0 White Knight;
+    put b 2 0 White Bishop;
+    put b 3 0 White Queen;
+    put b 4 0 White King;
+    put b 5 0 White Bishop;
+    put b 6 0 White Knight;
+    put b 7 0 White Rook;
+
+    for f = 0 to 7 do put b f 1 White Pawn done;
+
+    put b 0 7 Black Rook;
+    put b 1 7 Black Knight;
+    put b 2 7 Black Bishop;
+    put b 3 7 Black Queen;
+    put b 4 7 Black King;
+    put b 5 7 Black Bishop;
+    put b 6 7 Black Knight;
+    put b 7 7 Black Rook;
+
+    for f = 0 to 7 do put b f 6 Black Pawn done;
+
+    { board = b; turn = White }
+
+  (* Simple demo entrypoint for Why3 execution/extraction. *)
+  let bestmove_from_start (depth: int) : move =
+    let p = start_position () in
+    choose_move p depth
+
+end
