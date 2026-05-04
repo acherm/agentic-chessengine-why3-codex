@@ -4,3 +4,10 @@ src/uci_ocaml/engine_extracted.ml
 results/*.pgn
 results/*.json
 results/*.md
+
+# --- agentic-chessengine ignore (auto-added) ---
+_build/
+*.cmi
+*.cmo
+*.cmx
+*.cmxa
